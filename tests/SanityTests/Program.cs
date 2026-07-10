@@ -1,4 +1,4 @@
-//RailPath4D の自己完結サニティテスト。
+﻿//RailPath4D の自己完結サニティテスト。
 //移植時の等価性検証(原本との差分比較)はtempハーネスで実施済み(313+ケース完全一致)。
 //このテストはライブラリ単体で「経路が仕様どおり合法か」を恒久的に確認するためのもの。
 //  ・遷移の合法性: 連続するタイルが遷移テーブル(nxtList相当)上つながっているか
@@ -49,7 +49,7 @@ class Program
             var map = RailPathFinder.CreateEmptyMap();
             var k = finder.FindPath(V(10, 5, 10), 0, 0, V(10, 5, 30), 0, 0, map);
             Check("straight-z: path found", k.Count == 21);
-            Check("straight-z: dist==200", finder.djk.ddmy[10, 5, 30, 0] == 200);
+            Check("straight-z: dist==200", finder.search.bestCost[10, 5, 30, 0] == 200);
             CheckLegal("straight-z", finder, k, 0);
         }
 
@@ -58,7 +58,7 @@ class Program
             var map = RailPathFinder.CreateEmptyMap();
             var k = finder.FindPath(V(10, 5, 10), 4, 4, V(30, 5, 30), 4, 4, map);
             Check("diagonal: path found", k.Count == 21);
-            Check("diagonal: dist==280", finder.djk.ddmy[30, 5, 30, 4] == 280);
+            Check("diagonal: dist==280", finder.search.bestCost[30, 5, 30, 4] == 280);
             CheckLegal("diagonal", finder, k, 4);
         }
 
@@ -105,7 +105,7 @@ class Program
             CheckLegal("slope", finder, k, 0);
             bool hasSlope = false;
             foreach (var c in finder.Decode(k))
-                if (c.roadType >= 24 && c.roadType < 32) hasSlope = true;
+                if (c.tile >= 24 && c.tile < 32) hasSlope = true;
             Check("slope: contains slope tile 24-31", hasSlope);
         }
 
@@ -123,10 +123,10 @@ class Program
             bool ok = true;
             foreach (var c in finder.Decode(k))
                 if (c.x >= 15 && c.x <= 25 && c.z >= 15 && c.z <= 25 && c.y == 5)
-                    if (!main0.Contains(c.roadType) && !(c.roadType >= 24 && c.roadType < 32)) ok = false;
+                    if (!main0.Contains(c.tile) && !(c.tile >= 24 && c.tile < 32)) ok = false;
             Check("diag-occupancy: no diagonal/curve tile inside occupied area", ok);
             //斜めに直進した場合(280)より遠回りになっているはず
-            Check("diag-occupancy: detour costs more than 280", finder.djk.ddmy[30, 5, 30, 4] > 280);
+            Check("diag-occupancy: detour costs more than 280", finder.search.bestCost[30, 5, 30, 4] > 280);
         }
 
         //---- 8. 同一マス・同一方向(start==end) ----
@@ -172,21 +172,21 @@ class Program
             //遷移テーブル: bのtypeがaのtypeから接続可能なリストに含まれるか
             bool listed = false;
             for (int j = 0; j < 5; j++)
-                if (nxtList[nxtListList[a.roadType], j] == b.roadType) listed = true;
-            if (!listed) { legal = false; reason = $"transition {a.roadType}->{b.roadType} not in table (i={i})"; break; }
+                if (nxtList[nxtListList[a.tile], j] == b.tile) listed = true;
+            if (!listed) { legal = false; reason = $"transition {a.tile}->{b.tile} not in table (i={i})"; break; }
             //座標差分
-            int dy = (a.roadType >= 24 && a.roadType < 28) ? 1 : 0;
-            int ddx = dxyz[b.roadType, 0], ddy = dy + dxyz[b.roadType, 1], ddz = dxyz[b.roadType, 2];
+            int dy = (a.tile >= 24 && a.tile < 28) ? 1 : 0;
+            int ddx = dxyz[b.tile, 0], ddy = dy + dxyz[b.tile, 1], ddz = dxyz[b.tile, 2];
             if (b.x - a.x != ddx || b.y - a.y != ddy || b.z - a.z != ddz)
-            { legal = false; reason = $"delta mismatch at i={i}: type{b.roadType} expects({ddx},{ddy},{ddz}) got({b.x - a.x},{b.y - a.y},{b.z - a.z})"; break; }
-            cost += dxyz[b.roadType, 3];
+            { legal = false; reason = $"delta mismatch at i={i}: type{b.tile} expects({ddx},{ddy},{ddz}) got({b.x - a.x},{b.y - a.y},{b.z - a.z})"; break; }
+            cost += dxyz[b.tile, 3];
         }
         Check($"{name}: transitions legal" + (legal ? "" : $" [{reason}]"), legal);
 
         if (legal)
         {
             var end = cells[cells.Count - 1];
-            int reported = finder.djk.ddmy[end.x, end.y, end.z, endvecID];
+            int reported = finder.search.bestCost[end.x, end.y, end.z, endvecID];
             Check($"{name}: cost sum {cost} == reported {reported}", cost == reported);
         }
     }

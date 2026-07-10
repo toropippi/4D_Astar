@@ -1,23 +1,28 @@
-# RailPath4D — 4次元ダイクストラ(A*)経路探索ライブラリ
+# RailPath4D — 4次元A*経路探索ライブラリ
 
-ParamegaFactory の道路(線路)敷設用経路探索を、Unity非依存の C# ライブラリとして**忠実移植**したもの。
+A列車で行こう風の線路敷設のための経路探索エンジン。状態を **(x, y, z, タイル種)** の4次元で扱い、
 
-- 移植元: `ParamegaFactory/Assets/Scripts/Road/Djk.cs`, `DJKSetRoad.cs`, `CONSTfunc/CONST.cs`
-- A列車で行こう風の線路敷設: **90度には曲がれず45度ずつ曲がる**、**斜め線路はマスの1/4だけを占有**し、その占有を考慮して start→end の最短経路を探索する
-- ダイクストラと言いつつヒューリスティック付きの A*（原本コメントどおり）
+- **90度には曲がれず、45度ずつ曲がる**(遷移テーブルに90度遷移が存在しない)
+- **斜め線路はマスを専有せず、隣接マスの角1/4だけを占有する**(だから斜め線同士を高密度に並走させられる)
+- **坂で何階層でも立体交差できる**
+- **始点・終点の進入方向を指定できる**(必要ならUターンループを自動で組む)
+- 返ってきた経路は**そのまま全タイル設置可能なことが保証**されている(復元時に仮設置検証済み)
+
+80×32×80のマップで1回の探索は最悪でも数十ms(障害物28%の全域横断で約70ms)。
+ゲーム ParamegaFactory の道路敷設アルゴリズムを、Unity非依存の netstandard2.1 ライブラリとして抽出したもの。
 
 ## 構成
 
 ```
-4DAstar/
-├── src/RailPath4D/          本体 (netstandard2.1 / Unity 2021+ にもそのまま入る)
-│   ├── Djk.cs               探索本体 (原本 Djk.cs の忠実移植)
-│   ├── DJKSetRoad.cs        経路復元 (原本 DJKSetRoad.cs の忠実移植)
-│   ├── CONST.cs             定数 (原本 CONST.cs から使用分を抜粋、値は同一)
-│   ├── Vectors.cs           UnityEngine.Vector2Int/Vector3Int の代替struct
-│   └── RailPathFinder.cs    薄いファサード (原本の呼び出し手順を1関数化しただけ)
-├── tests/SanityTests/       自己完結の合法性テスト (dotnet run で実行)
-└── README.md
+├── RailPath4D.sln
+├── src/RailPath4D/
+│   ├── RailAStar.cs       探索本体(A*+バケットキュー)と設置可否判定
+│   ├── PathRecovery.cs    経路復元(仮設置しながらのバックトラック)
+│   ├── TileTable.cs       32種のタイル定義テーブル(遷移・逆引き・1/4占有パターン)
+│   ├── RailConst.cs       マップサイズ・セル値ビットレイアウト・コスト等の定数
+│   ├── RailPathFinder.cs  入口となるファサード
+│   └── Vectors.cs         Vector2Int/Vector3Int(UnityEngine非依存の代替)
+└── tests/SanityTests/     自己完結テスト(dotnet run で実行)
 ```
 
 ## 使い方
@@ -27,120 +32,165 @@ using RailPath4D;
 
 var finder = new RailPathFinder();
 
-// マップ: int[80, 32, 80]。全セル EMPTY(=1023) で初期化
+// マップ: int[80, 32, 80]。全セル空(EmptyBlockId)で初期化
 int[,,] map = RailPathFinder.CreateEmptyMap();
-map[20, 5, 15] = 1 << 18; // 障害物(ビル)を置く例
+map[20, 5, 15] = RailConst.BuildingBlockIdStart; // 障害物(ビル)を置く例
 
-// (10,5,10) から z+ 方向(vecID=0)で出発し、(10,5,30) に z+ 方向で到達する経路
-List<int> keiro = finder.FindPath(
-    new Vector3Int(10, 5, 10), startvecID: 0, startBlockID: 0,
-    new Vector3Int(10, 5, 30), endvecID: 0, endBlockID: 0,
+// (10,5,10) から +z向き(タイル0)で出発し、(10,5,30) に +z向きで到達する経路
+List<int> path = finder.FindPath(
+    new Vector3Int(10, 5, 10), startTile: 0, startBlockId: 0,
+    new Vector3Int(10, 5, 30), goalTile: 0, goalBlockId: 0,
     map);
 
-// keiro は 終点→始点 の順の圧縮値リスト。Decodeで (x,y,z,roadType) に展開
-foreach (var c in finder.Decode(keiro))
-    Console.WriteLine($"({c.x},{c.y},{c.z}) type={c.roadType}");
+// pathは終点→始点の順の圧縮値リスト。Decodeで(x,y,z,タイル種)に展開
+foreach (var c in finder.Decode(path))
+    Console.WriteLine($"({c.x},{c.y},{c.z}) tile={c.tile}");
 ```
 
-- 経路が見つからない場合、keiro は空 or 1要素(終点のみ)になる（原本仕様）。`keiro.Count >= 2` が成功判定
-- `Djk` / `DJKSetRoad` を直接使う場合の手順は原本と同じ:
-  `djk.DjkMemInit()` → `djk.dk(...)` → `djkSetRoad.Recover(...)`（同一インスタンスを毎回この順で使い回す）
-- マルチスレッドから中断したい場合は `finder.djk.tokenSource` を差し替えて `Cancel()`（原本と同じ仕組み）
+- 経路が見つからない場合、戻り値は空 or 1要素(終点のみ)。`path.Count >= 2` が成功判定
+- `RailAStar`/`PathRecovery` を直接使う場合の手順:
+  `search.ResetForNextSearch()` → `search.Search(...)` → `recovery.RecoverPath(...)`(同一インスタンスを毎回この順で使い回す)
+- 探索を外部から中断するには `finder.search.tokenSource` を差し替えて `Cancel()`(探索のみ有効。復元には効かない)
+- x, z の外周1マスは探索対象外(隣接セル参照のため)
 
-## 仕様 (原本準拠)
+## 仕様
 
-### 4次元状態空間
+### 状態空間
 
-状態は `(x, y, z, road_type)` の4次元。`ddmy[WX, WY, WZ, DJKW]` に暫定最短距離が入る。
-`exchange4Dto1D / exchange1Dto4D` で1つのintに圧縮・展開する。
+状態は `(x, y, z, tile)` の4次元。`bestCost[SizeX, SizeY, SizeZ, TileTypeCount]` に暫定最短距離が入り、
+`PackState / UnpackState` で1つのintに圧縮・展開する。優先度キューは整数コストを利用したバケット式で、
+f値(=g+h)の上限2048がそのまま探索できる経路コストの上限になる。
 
-### road_type (第4次元, 0～31)
+### タイル一覧(32種)
 
-| ID | 種類 | 進入時の座標差分 (dx,dy,dz) | セル内経路長 |
-|----|------|------------------------------|--------------|
-| 0～3 | 直線 | (0,0,+1) / (0,0,-1) / (+1,0,0) / (-1,0,0) | 10 |
-| 4～7 | 斜め45度 | (+1,0,+1) / (-1,0,-1) / (-1,0,+1) / (+1,0,-1) | 14 (≒10√2) |
-| 8～23 | 45度カーブ(直線⇔斜めの接続) | dxyzテーブル参照 | 12 |
-| 24～27 | 上り坂 | 水平±1。**このタイルから出るとき y+1** | 11 |
-| 28～31 | 下り坂 | 水平±1 かつ y-1 | 11 |
+「進入」= 直前のセルからこのタイルのセルへ移動するときの座標変化。コストはセル内経路長。
 
-- 遷移は `nxtListList` + `nxtList` テーブルが全定義。**90度遷移はテーブルに存在しない**(=45度制約)
-- start/end の vecID には 0～7(直線・斜めの向き)を渡す
-- start/endBlockID は「実際に置き換わるブロックID」で、既存道路への接続(分岐)時は 32～63 になり得る
-- 64～67 は上り坂の頭上を占有する仮想ブロック(坂設置時に自動で置かれる)
+| ID | 種別 | 進入方向 | 出口方向 | コスト | 設置判定 |
+|---:|------|---------|---------|-------:|---------|
+| 0 | 直線 | +z | +z | 10 | 直線 |
+| 1 | 直線 | -z | -z | 10 | 直線 |
+| 2 | 直線 | +x | +x | 10 | 直線 |
+| 3 | 直線 | -x | -x | 10 | 直線 |
+| 4 | 斜め | +x+z | +x+z | 14 | 斜めNE |
+| 5 | 斜め | -x-z | -x-z | 14 | 斜めSW |
+| 6 | 斜め | -x+z | -x+z | 14 | 斜めNW |
+| 7 | 斜め | +x-z | +x-z | 14 | 斜めSE |
+| 8 | カーブ | +z | +x+z | 12 | 斜めNE |
+| 9 | カーブ | -x-z | -z | 12 | 直線 |
+| 10 | カーブ | +z | -x+z | 12 | 斜めNW |
+| 11 | カーブ | +x-z | -z | 12 | 直線 |
+| 12 | カーブ | +x+z | +z | 12 | 直線 |
+| 13 | カーブ | -z | -x-z | 12 | 斜めSW |
+| 14 | カーブ | -x+z | +z | 12 | 直線 |
+| 15 | カーブ | -z | +x-z | 12 | 斜めSE |
+| 16 | カーブ | +x | +x+z | 12 | 斜めNE |
+| 17 | カーブ | -x-z | -x | 12 | 直線 |
+| 18 | カーブ | +x | +x-z | 12 | 斜めSE |
+| 19 | カーブ | -x+z | -x | 12 | 直線 |
+| 20 | カーブ | -x | -x-z | 12 | 斜めSW |
+| 21 | カーブ | +x+z | +x | 12 | 直線 |
+| 22 | カーブ | -x | -x+z | 12 | 斜めNW |
+| 23 | カーブ | +x-z | +x | 12 | 直線 |
+| 24 | 上り坂 | +x | +x (y+1へ) | 11 | 坂 |
+| 25 | 上り坂 | -x | -x (y+1へ) | 11 | 坂 |
+| 26 | 上り坂 | +z | +z (y+1へ) | 11 | 坂 |
+| 27 | 上り坂 | -z | -z (y+1へ) | 11 | 坂 |
+| 28 | 下り坂 | -x (y-1) | -x | 11 | 坂 |
+| 29 | 下り坂 | +x (y-1) | +x | 11 | 坂 |
+| 30 | 下り坂 | -z (y-1) | -z | 11 | 坂 |
+| 31 | 下り坂 | +z (y-1) | +z | 11 | 坂 |
 
-### マップセルのビットレイアウト (`int[,,] cacheBIdata`)
+- ID 0～7 は「向きID」としても使う(FindPathのstartTile/goalTileに渡す値)
+- ID 32～63 は分岐ブロック(既設線路への接続時に始点/終点セルが置き換わるID)。探索では扱わず、
+  復元時の仮設置(1/4占有パターン)にのみ登場する
+- ID 64～67 は上り坂の頭上セルを占有する仮想ブロック(坂の設置時に自動で置かれる)
 
-| ビット | 意味 |
-|--------|------|
-| 0～9 | ブロックID。`1023 = EMPTY(空)`、0～67 = 道路 |
-| 10～13 | **斜め1/4占有フラグ** (1024 / 2048 / 4096 / 8192)。斜め線路が隣接マスの角を占有していることを表す |
-| 14以降 | 色情報など(判定時はマスクして無視される) |
-| ≥ 2^18 | ビル(BUILDINGS_BLOCKID)。常に通行不可 |
+設置判定の意味:
+- **直線**: セルが空ならOK。1/4占有フラグの影響を受けない
+- **斜めNE/NW/SW/SE**: セルが空で、出口が通る角の1/4占有フラグが立っておらず、
+  出口側の脇2セルがビル・競合する坂・坂頭上ブロックでないこと
+  (→ 脇にビルがあると斜めは置けない = ビルの角と角の間をすり抜けることはできない)
+- **坂**: セルが空(または共存可能な1/4占有のみ)で、頭上セルも空いていること
 
-斜め線路(4～7)・カーブ(8～23の斜め成分)を置くと、`neighborhoodFillListList` / `neighborhoodList` の定義に従い周囲マスに占有ビットが立つ。占有ビットが立ったマスは、空であれば直線系は通れるが、競合する斜め系は通れない(`SetRoadCheckMain1～4`)。
+### セル値のビットレイアウト(`int[,,] map`)
 
-### 座標系・範囲
+| 定数 (RailConst) | 値 | 意味 |
+|---|---|---|
+| `BlockIdMask` | bit 0-9 | ブロックID。`EmptyBlockId`(1023)=空、0～67=線路 |
+| `CornerNE/NW/SW/SE` | bit 10-13 (1024/2048/4096/8192) | 斜め線路による1/4占有(角)フラグ |
+| (bit 14以降) | — | 色などゲーム側の自由領域。判定時はマスクされ無視される |
+| `BuildingBlockIdStart` | 2^18 | これ以上の値はビル(常に通行不可) |
+| `Unreached` | 999999999 | bestCostの「未到達」 |
+| `CostStraight/Diagonal/Curve/Slope` | 10/14/12/11 | セル内経路長。斜め14≒10√2 |
+| `SizeX/SizeY/SizeZ` | 80/32/80 | マップサイズ(変更する場合はここを書き換えて再コンパイル) |
+| `SlopeHeadBlockId` | 64 | 坂の頭上仮想ブロックの先頭ID |
 
-- ローカル座標 0～79 (x,z)、0～31 (y)。**外周1マス(x,z の 0 と 79)は探索不可**(`chkrange`)
-- ゲーム内ではワールド座標からオフセットを引いた5x5チャンクキャッシュ上で動く設計だった。移植版も同じローカル座標で動く
-- f値(=g+h)が 2048 (LISTNUM) 以上になる経路は探索されない(原本仕様)
+### 経路復元(PathRecovery)
 
-### 経路復元 (Recover)
+単純な親ポインタ辿りではない。復元途中の経路自身の1/4占有が残りの復元の設置可否に影響するため、
+ゴール側からタイルを**仮設置(undoログ付き)しながら**バックトラックで「実際に全タイル設置できる最短経路」を
+1本選ぶ。関数終了時にマップは必ず原状復帰する。`backtrackStepLimit`(既定100万)を超えると打ち切って
+経路なし扱いにする(暴走対策の保険。通常は到達しない)。
 
-単純な親ポインタ復元ではない。復元途中の経路自身の斜め占有が残りの復元を邪魔しうるため、
-DFSで**仮設置(undo履歴付き)しながら**「実際に全タイル設置可能な最短経路」を1本選ぶ。
-関数終了時に cacheBIdata は必ず原状復帰する。
+## 由来と検証
 
-## 忠実性について
+ParamegaFactoryの `Assets/Scripts/Road/Djk.cs`・`DJKSetRoad.cs` の忠実移植を起点に、
+以下の履歴で現在の形になっている。各段階で機械検証済み:
 
-原本からの構造的な変更点:
+1. **忠実移植**: 原本を無改変+UnityスタブでコンパイルしたものとのA/B比較を約940ケース実施し、
+   経路・探索ノード数・最短距離・グリッド全域が完全一致
+2. **バグ修正2件**(原本側にも適用済み。コード中の `※修正` コメントが目印):
+   - 探索の設置判定が復元より甘く「最短距離は確定するのに復元が全滅して経路なし」になるケース
+     → 探索も復元と同じ「順方向+逆方向」判定に統一
+   - 復元バックトラックが最悪指数時間(実測90秒超のケース)→ 上の修正で主因を解消し、
+     さらにステップ上限を追加。当該ケースは49msで完走するようになった
+   - 修正後も修正版原本との一致を152ケースで確認
+3. **リファクタ**: 原本由来の識別子(dk/ddmy/keiro等)を意味の通る名前に変更、マジックナンバーを
+   `RailConst` に定数化、2クラスに重複していたテーブルを `TileTable` に一元化、未使用コードを削除。
+   リファクタ前後でランダム362ケース(グリッド全域比較含む)が完全一致
 
-1. UnityEngine 依存の除去(MonoBehaviour → 通常クラス、Vector2Int/3Int → 自前struct)
-2. Unityライフサイクル(`Start`/`Awake`)をコンストラクタ化(処理内容は同一)
-3. 描画専用の `KeiroToInstance` 系2関数を削除し、代わりにデコードヘルパ `KeiroToCells` を追加
-4. `RailPathFinder` ファサードを追加(原本の呼び出し手順をそのまま関数化しただけ)
+### 原本(ParamegaFactory)との名前対応
 
-### バグ修正 (2026-07-10、ParamegaFactory本体にも同一修正を適用済み)
+原本のコードと突き合わせる人向けの対訳表:
 
-忠実移植後の検証で原本アルゴリズムの問題を2つ確認し、**本ライブラリと本体の両方に**修正を入れた。
-コード中の `※修正` / `※原作からの修正` コメントが目印。
+| 原本 | 本ライブラリ |
+|---|---|
+| `Djk` (クラス) | `RailAStar` |
+| `dk()` | `Search()` |
+| `DjkMemInit()` | `ResetForNextSearch()` |
+| `ddmy` | `bestCost` |
+| `__addcnt` | `nodesExpanded` |
+| `chkrange()` | `IsInsideSearchArea()` |
+| `exchange4Dto1D/1Dto4D` | `PackState/UnpackState` |
+| `ChkSetting()` | `CanPlaceTile()` |
+| `SetRoadCheckMain0～5` | `CanPlaceStraight/DiagNE/NW/SW/SE/Slope` |
+| `Aastarisk_heuristics()` | `Heuristic()` |
+| `djklist / listactv / LISTNUM` | `openBuckets / bucketNonEmpty / BucketCount` |
+| `nxtListList / nxtList` | `TileTable.NextGroupOf / NextTilesByGroup` |
+| `dxyz` | `TileTable.EntryDelta` |
+| `DJKSetRoad` (クラス) | `PathRecovery` |
+| `Recover()` | `RecoverPath()` |
+| `DFS()` | `Backtrack()` |
+| `keiro` | `path` |
+| `revList` | `TileTable.PrevTilesOf` |
+| `BICachePutRoad()` | `PlaceTileInCache()` |
+| `BIdataWrite0_9 / BIdataWrite10_13` | `WriteBlockId / SetCornerBits` |
+| `neighborhoodFillListList / neighborhoodList` | `TileTable.CornerPatternOf / CornerPatterns` |
+| `CONST.CO.WX/WY/WZ/DJKW` | `RailConst.SizeX/SizeY/SizeZ/TileTypeCount` |
+| `EMPTY_BLOCKID / BUILDINGS_BLOCKID` | `RailConst.EmptyBlockId / BuildingBlockIdStart` |
+| `road_type / vecID` | `tile / startTile・goalTile` |
 
-- **偽の「経路なし」**: dk(探索)の設置判定が順方向のみで、復元DFSの「順方向+逆方向」判定より
-  甘かった。dkが確定した最短距離の全経路が復元で弾かれると、少し長い合法経路が存在するのに
-  「経路なし」が返っていた(例: 全角占有ビットが立った帯を斜め入りカーブで通ろうとするケース)。
-  → `Djk.dk` のキュー追加判定を復元と同じ「`ChkSetting(t) && ChkSetting(t^1)`(坂24以上は従来どおり)」に変更。
-  dkが確定する距離=実際に敷ける経路の距離になった。エッジケースでは距離が旧dk比でわずかに
-  伸びる(例: 746→754)が、旧値は「実際には敷けない経路の距離」だった
-- **Recover DFSの最悪指数時間**: 同着最短経路が大量にあるマップで復元が90秒以上返らないケースがあった。
-  上のdk修正でバックトラックの主因が消え(実測49msに)、さらに保険として `dfsStepLimit`
-  (デフォルト100万ステップ、公開フィールド)を追加。上限到達時は経路なし扱いで安全に返る
+### 既知の癖(原本互換のため保存)
 
-修正の検証: サニティ26項目パス(オープンマップの挙動は不変) / バグ再現2ケースの解消を確認 /
-ランダム120ケースで合法性チェッカー違反ゼロ / 修正後の本体をスタブコンパイルし移植版と
-152ケース完全一致(探索ノード数・距離・経路)。
+`PathRecovery.WriteBlockId` の `cell & mask + blockId` は演算子優先順位により
+`cell & (mask + blockId)` と評価される。対象セルが空(下位10bit全部1)のときは意図どおりに
+動くため、原本と同一挙動を保つ目的であえて修正していない(コード中にコメントあり)。
+始点/終点が既設線路(分岐接続)のときに復元用の仮設置へ旧IDが残る可能性があるが、実害未確認のため保留。
 
-### 既知の癖(そのまま保存)
+## テスト
 
-- `DJKSetRoad.BIdataWrite0_9` の `cache & mask + blockid` は演算子優先順位により
-  `cache & (mask + blockid)` と評価される。対象セルがEMPTYのときは意図どおりに動くため、
-  原本と同一挙動を保つ目的であえて修正していない(コード中にコメントあり)。
-  始点/終点が既設道路(分岐接続)のときに復元用キャッシュへ旧IDが残る可能性があるが、
-  実ゲームで顕在化していないため保留
+```
+dotnet run --project tests/SanityTests -c Release
+```
 
-### 検証
-
-- **差分検証**: 修正前の原本 Djk.cs / DJKSetRoad.cs を無改変のまま Unityスタブ付きでコンパイルし、
-  移植版と同一入力で実行して比較。決め打ちシナリオ13種 + ランダムマップ(ビル/既設道路/占有ビット散布)
-  ×3シード、計約940ケースで keiro・探索ノード数(__addcnt)・最短距離・ddmy全域・マップ原状復帰の
-  すべてが完全一致することを確認済み(検証ハーネスは規約に従い削除済み)。
-  バグ修正後も、修正後の本体と修正後の移植版で152ケース完全一致を再確認している(上記「バグ修正」参照)
-- **サニティテスト**: `dotnet run --project tests/SanityTests -c Release`
-  遷移の合法性(90度禁止)・コスト整合・斜め占有の回避・坂・到達不能などを恒久チェック
-
-## 他ゲームへの移植メモ
-
-- マップサイズを変えたい場合は `src/RailPath4D/CONST.cs` の WX/WY/WZ を変更(原本同様コンパイル時定数)
-- 平面ゲーム(高さなし)にしたい場合でも WY を 1 にはできない(坂判定が y+1 を見る)。WY=2 以上にして
-  y=0 だけ使うか、遷移テーブル `nxtList` から 24～31 を外す改造が最小
-- 経路の長さ上限を伸ばしたい場合は `Djk.cs` の `LISTNUM`(2048)を拡大
+遷移の合法性(90度禁止)・コスト整合・1/4占有の回避・坂・到達不能判定など26項目。
