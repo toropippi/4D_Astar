@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{EDD503A4-E478-400F-A3A1-5E0EA7C6E376}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RailPath4D", "src\RailPath4D\RailPath4D.csproj", "{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{BD4A9561-800A-4A22-A1D4-C07E6E10D73C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SanityTests", "tests\SanityTests\SanityTests.csproj", "{EF995B03-12D5-470D-AD65-A7DD72FB8974}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EF995B03-12D5-470D-AD65-A7DD72FB8974}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EF995B03-12D5-470D-AD65-A7DD72FB8974}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EF995B03-12D5-470D-AD65-A7DD72FB8974}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EF995B03-12D5-470D-AD65-A7DD72FB8974}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{9C2DEB09-5FDF-4DB5-B9B2-DB871A14B2AE} = {EDD503A4-E478-400F-A3A1-5E0EA7C6E376}
+		{EF995B03-12D5-470D-AD65-A7DD72FB8974} = {BD4A9561-800A-4A22-A1D4-C07E6E10D73C}
+	EndGlobalSection
+EndGlobal
